@@ -1,0 +1,14 @@
+{
+  "name": "传文件",
+  "id": "com.prolet.phoneshare",
+  "capabilities": {
+    "picker": true
+  },
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "app-native": {
+      "path": "ext/app-native"
+    }
+  }
+}
