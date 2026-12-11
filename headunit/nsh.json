@@ -1,0 +1,15 @@
+{
+  "name": "车机助手",
+  "id": "com.prolet.headunit",
+  "version": "1.0.0",
+  "build": 1,
+  "android": {
+    "usesCleartextTraffic": true,
+    "permissions": ["QUERY_ALL_PACKAGES"]
+  },
+  "dependencies": {
+    "app-native": {
+      "path": "ext/app-native"
+    }
+  }
+}
