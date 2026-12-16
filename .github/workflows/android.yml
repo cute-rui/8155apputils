@@ -1,0 +1,91 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      NSH_VERSION: v0.9.0
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      NSH_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;28.0.12916984"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.12916984" >> "$GITHUB_ENV"
+
+      - name: Install nsh
+        run: |
+          set -euo pipefail
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Write the release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEY_ALIAS"
+          test -n "$NSH_KEYSTORE_PASSWORD"
+          mkdir -p "$RUNNER_TEMP"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+
+      - name: Test and package both apps
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p dist
+          package_one() {
+            local dir="$1"
+            local id="$2"
+            local out="$3"
+            echo "=== $dir ==="
+            (cd "$dir" && nsh test)
+            (cd "$dir" && nsh package App.tsx --target android --abi arm64-v8a \
+              --keystore "$RUNNER_TEMP/release.p12" \
+              --key-alias "$KEY_ALIAS")
+            local apk
+            apk=$(find "$dir/.nsh/out" -name '*.apk' -print -quit)
+            test -n "$apk"
+            "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/$out.badging"
+            grep -q "name='$id'" "$RUNNER_TEMP/$out.badging"
+            grep -q "native-code: 'arm64-v8a'" "$RUNNER_TEMP/$out.badging"
+            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libnsh.so'
+            "$bt/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/$out.certs"
+            grep -q 'Signer #1 certificate DN:' "$RUNNER_TEMP/$out.certs"
+            cp "$apk" "dist/$out.apk"
+          }
+          package_one phone-share com.prolet.phoneshare phone-share
+          package_one headunit com.prolet.headunit headunit
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: dist/*.apk
+          if-no-files-found: error
